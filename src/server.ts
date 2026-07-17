@@ -1,13 +1,47 @@
-import Fastify from "fastify";
+import { buildApp } from "./app.js";
+import { parseEnvironment } from "./config/env.js";
 
-const app = Fastify({ logger: true });
-
-app.get("/health", async () => ({ status: "ok" }));
-
-const port = Number(process.env.PORT ?? 3000);
-const host = process.env.HOST ?? "0.0.0.0";
-
-app.listen({ port, host }).catch((err) => {
-  app.log.error(err);
-  process.exit(1);
+const environment = parseEnvironment();
+const app = buildApp({
+  logger: {
+    level: environment.LOG_LEVEL,
+  },
 });
+
+let isShuttingDown = false;
+
+async function shutdown(signal: NodeJS.Signals): Promise<void> {
+  if (isShuttingDown) {
+    return;
+  }
+
+  isShuttingDown = true;
+  app.log.info({ signal }, "Shutdown signal received");
+
+  try {
+    await app.close();
+    app.log.info("Server closed cleanly");
+    process.exitCode = 0;
+  } catch (error) {
+    app.log.error({ err: error }, "Failed to close server cleanly");
+    process.exitCode = 1;
+  }
+}
+
+process.once("SIGINT", () => {
+  void shutdown("SIGINT");
+});
+
+process.once("SIGTERM", () => {
+  void shutdown("SIGTERM");
+});
+
+try {
+  await app.listen({
+    host: environment.HOST,
+    port: environment.PORT,
+  });
+} catch (error) {
+  app.log.error({ err: error }, "Failed to start server");
+  process.exitCode = 1;
+}
