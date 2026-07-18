@@ -56,3 +56,30 @@ export interface CatalogVocabulary {
   gateways: readonly string[];
   owners: readonly string[];
 }
+
+export interface CatalogFilters {
+  domains?: readonly string[];
+  statuses?: readonly string[];
+  tags?: readonly string[];
+  protocols?: readonly string[];
+  gateways?: readonly string[];
+  owners?: readonly string[];
+  external?: boolean;
+  withoutGateway?: boolean;
+}
+
+export interface DependencyImpact {
+  api: CatalogApi;
+  depth: number;
+}
+
+export interface DeprecatedDependencyUsage {
+  dependency: CatalogApi;
+  dependents: readonly CatalogApi[];
+}
+
+export interface CapabilityMatch {
+  api: CatalogApi;
+  matchedTerms: readonly string[];
+  score: number;
+}

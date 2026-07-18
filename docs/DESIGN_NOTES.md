@@ -372,3 +372,178 @@ Source fidelity and planner clarity are both retained, but later query services 
 **Revisit when**
 
 If more inconsistent fields appear, introduce a distinct normalized catalog view rather than silently transforming the source domain objects.
+
+## Stage 3 — Deterministic catalog retrieval
+
+### Keep graph traversal independent from catalog query policy
+
+**Context**
+
+Dependency traversal is a graph concern, while questions such as whether a deprecated dependency is used by an active API are catalog policy. Combining both in one service would make traversal harder to test and reuse.
+
+**Current choice**
+
+- `DependencyGraph` owns forward and reverse adjacency indexes.
+- It provides direct or transitive dependency and dependent traversal.
+- `CatalogService` combines graph results with status, tag, gateway, and capability rules.
+- Unknown API names produce empty traversal results rather than exceptions.
+
+**Alternatives considered**
+
+- Traverse dependency arrays directly inside every service method.
+- Add a graph database.
+- Make repository methods responsible for graph queries.
+
+**Tradeoff**
+
+The in-memory graph duplicates a small amount of catalog indexing, but keeps traversal deterministic, isolated, and fast. A graph database would add operational complexity without value for 60 records.
+
+**Revisit when**
+
+Move graph construction to persistent infrastructure only if the catalog becomes too large to hold in memory or dependency updates must be queried without rebuilding indexes.
+
+---
+
+### Use breadth-first traversal with explicit depth
+
+**Context**
+
+Impact and dependency answers should distinguish direct relationships from downstream transitive relationships. Cycles must not hang the process or return the starting API as its own dependency.
+
+**Current choice**
+
+- Traverse breadth-first.
+- Mark the root as visited before traversal.
+- Track the minimum discovered depth for every result.
+- Order results by depth, then API name.
+- Ignore dependency names that are not present in the catalog while preserving them on the source record.
+
+**Alternatives considered**
+
+- Depth-first traversal.
+- Return only an unordered set of API names.
+- Reject the complete catalog when a dependency target is unknown.
+
+**Tradeoff**
+
+Breadth-first traversal uses a queue proportional to the reachable graph, but directly produces useful impact distance. Unknown references remain visible in catalog evidence without preventing unrelated queries from working.
+
+**Revisit when**
+
+If missing dependency targets must become catalog-quality findings, report them through a dedicated integrity assessment rather than changing traversal semantics.
+
+---
+
+### Normalize comparisons without normalizing stored records
+
+**Context**
+
+The supplied catalog contains inconsistent casing such as `production` and `Production`. User and planner filters may also use arbitrary casing.
+
+**Current choice**
+
+- Trim and lowercase values only at comparison boundaries.
+- Preserve original catalog records for evidence and presentation.
+- Treat values within one filter dimension as OR alternatives.
+- Combine different filter dimensions with AND semantics.
+- Require every requested tag when multiple tags are supplied.
+- Sort all result collections by API name.
+
+**Alternatives considered**
+
+- Mutate catalog records into canonical casing during loading.
+- Use case-sensitive matching.
+- Apply OR semantics across all supplied filters.
+
+**Tradeoff**
+
+The service performs small normalization operations during queries, but avoids losing source fidelity and makes combined filters predictable.
+
+**Revisit when**
+
+If query volume becomes meaningful, precompute a normalized search view next to each record instead of mutating the domain data.
+
+---
+
+### Define active status conservatively
+
+**Context**
+
+Scenario S04 asks for deprecated APIs used by active APIs, but the source data does not define a formal active-status enum.
+
+**Current choice**
+
+An API is considered active unless its normalized status is `deprecated` or `retired`. Only direct active dependents are reported for each deprecated dependency.
+
+**Alternatives considered**
+
+- Treat only `production` as active.
+- Include transitive consumers of deprecated APIs.
+- Hard-code every current status value.
+
+**Tradeoff**
+
+The rule includes beta and experimental APIs as active because they still represent maintained callers. Reporting direct dependents gives concrete migration owners and avoids overstating indirect dependency evidence.
+
+**Revisit when**
+
+Replace this convention with an explicit lifecycle policy if the assignment data or product requirements define one.
+
+---
+
+### Keep capability matching deterministic and intentionally modest
+
+**Context**
+
+Scenario S05 requires a foundation for translating capability terms such as orders, shipping, notifications, and SMS into candidate APIs. Stage 3 must not implement natural-language planning or scenario-specific mappings.
+
+**Current choice**
+
+- Match normalized terms against exact API-name, domain, and tag tokens.
+- Score candidates by the number of distinct matched terms.
+- Order ties alphabetically.
+- Return matched terms with every candidate as evidence.
+- Leave dependency expansion and final capability selection to later orchestration.
+
+**Alternatives considered**
+
+- Substring search across every catalog field.
+- Embeddings or vector search.
+- Hard-code the S05 answer.
+- Assign opaque field weights immediately.
+
+**Tradeoff**
+
+Exact token matching favors precision and explainability over recall. It may return adjacent candidates such as `carrier-rates-api` for the term `shipping`; later deterministic orchestration can use dependency relationships and planner intent to choose the final set.
+
+**Revisit when**
+
+Add transparent aliases or field weights only after scenario evaluation demonstrates a concrete recall problem. Embeddings remain unnecessary for the current dataset.
+
+---
+
+### Expose services through the application composition boundary
+
+**Context**
+
+Routes added in later stages need deterministic catalog behavior without constructing services themselves.
+
+**Current choice**
+
+- `buildApp()` creates `CatalogService` from the validated catalog repository.
+- The Fastify instance exposes typed `repositories` and `services` decorators.
+- Tests may inject a complete service collection when orchestration isolation requires it.
+
+**Alternatives considered**
+
+- Instantiate `CatalogService` inside each future route.
+- Add a dependency-injection framework.
+- Expose only repositories and let routes perform domain work.
+
+**Tradeoff**
+
+One additional application decorator establishes a clear composition root while keeping framework use minimal. Routes remain thin and deterministic logic remains independently testable.
+
+**Revisit when**
+
+A dedicated composition module may become useful as planner and assessment services are added, but a container framework is still unjustified.

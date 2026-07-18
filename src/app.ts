@@ -30,10 +30,18 @@ import {
   healthRoute,
 } from "./routes/health.route.js";
 
+import {
+  CatalogService,
+} from "./services/catalog.service.js";
+
 export interface ApplicationRepositories {
   catalog: CatalogRepository;
   rubric: RubricRepository;
   specs: SpecRepository;
+}
+
+export interface ApplicationServices {
+  catalog: CatalogService;
 }
 
 export interface ApplicationDataPaths {
@@ -51,12 +59,18 @@ export interface BuildAppOptions {
 
   dataPaths?:
     Partial<ApplicationDataPaths>;
+
+  services?:
+    ApplicationServices;
 }
 
 declare module "fastify" {
   interface FastifyInstance {
     repositories:
       ApplicationRepositories;
+
+    services:
+      ApplicationServices;
   }
 }
 
@@ -125,9 +139,22 @@ export async function buildApp(
       dataPaths,
     );
 
+  const services =
+    options.services
+    ?? {
+      catalog: new CatalogService(
+        repositories.catalog,
+      ),
+    };
+
   app.decorate(
     "repositories",
     repositories,
+  );
+
+  app.decorate(
+    "services",
+    services,
   );
 
   registerErrorHandler(app);
