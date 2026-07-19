@@ -33,8 +33,23 @@ export class AnswerPresenter {
 
   assessment(result: SpecAssessmentResult): string {
     if (result.outcome === "unavailable") return result.message;
-    const failed = result.findings.filter((finding) => !finding.passed).length;
-    return `${result.apiName} scored ${result.score}/100 with ${failed} failed rubric rule${failed === 1 ? "" : "s"}.`;
+
+    const failed = result.findings.filter((finding) => !finding.passed);
+    if (failed.length === 0) {
+      return `${result.apiName} scored ${result.score}/100 and passed all evaluated rubric rules.`;
+    }
+
+    const summarize = (items: readonly string[]): string => {
+      const shown = items.slice(0, 3);
+      const remaining = items.length - shown.length;
+      return `${shown.join(" | ")}${remaining > 0 ? ` | +${remaining} more` : ""}`;
+    };
+
+    const details = failed.map((finding) =>
+      `${finding.ruleId} — Findings: ${summarize(finding.findings)}. Remediation: ${summarize(finding.remediation)}`
+    );
+
+    return `${result.apiName} scored ${result.score}/100 with ${failed.length} failed rubric rule${failed.length === 1 ? "" : "s"}: ${details.join("; ")}.`;
   }
 
   ranking(results: readonly SpecAssessmentResult[]): string {

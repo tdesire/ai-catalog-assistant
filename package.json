@@ -9,7 +9,10 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "scenarios": "tsx scripts/run-scenarios.ts",
+    "scenarios:json": "tsx scripts/run-scenarios.ts --json",
+    "scenarios:live": "tsx scripts/run-scenarios.ts --live"
   },
   "dependencies": {
     "fastify": "^5.2.0",

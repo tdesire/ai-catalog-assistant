@@ -1117,3 +1117,88 @@ One endpoint keeps the take-home focused on the assistant workflow. Future resou
 **Revisit when**
 
 Introduce endpoint versioning when a second incompatible public contract is actually required.
+
+## Stage 7 — Scenario evaluation and hardening
+
+### Separate interpretation evaluation from deterministic execution evaluation
+
+**Context**
+
+The ten assignment scenarios exercise both natural-language interpretation and deterministic catalog/spec behavior. A live model run alone is not a reproducible regression test because model output and external availability can vary.
+
+**Current choice**
+
+- `scripts/run-scenarios.ts` defaults to reviewed fixture plans for S01–S10.
+- Fixture mode runs those plans through the same assistant service, catalog service, assessment service, presenter, repositories, and data used by the HTTP API.
+- `--json` emits a machine-readable report.
+- `--live` leaves the configured primary/fallback planner active for an optional end-to-end model run.
+- The runner exits nonzero when any self-assessment fails.
+
+**Alternatives considered**
+
+- Treat live-model output as the only scenario test.
+- Hard-code final answers in the runner without executing application services.
+- Add scenario-specific production planner rules.
+
+**Tradeoff**
+
+Fixture mode does not measure model interpretation quality, but it gives a stable execution baseline. Live mode remains available to assess interpretation without making CI dependent on credentials, network access, cost, or model variability.
+
+**Revisit when**
+
+If planner evaluation becomes a product requirement, add a versioned interpretation dataset and explicit plan-level scoring rather than weakening the deterministic baseline.
+
+---
+
+### Keep scenario fixtures outside production planning logic
+
+**Context**
+
+Several scenario prompts are intentionally broader than the modest fallback planner's supported phrase set. Expanding the fallback into a scenario regex map would violate the Stage 5 architecture and duplicate model interpretation logic.
+
+**Current choice**
+
+Fixture plans exist only in the scenario runner. Production continues to use one constrained model call with the narrow structural fallback and post-model entity resolution.
+
+**Tradeoff**
+
+The fixture map must be maintained when scenario definitions change, but it remains transparent and reviewable test data rather than hidden production behavior.
+
+---
+
+### Present actionable assessment detail while keeping answers bounded
+
+**Context**
+
+S06 and S07 revealed that a score and failed-rule count were insufficient. Some rules can produce dozens of repeated findings, so rendering every item would make the human-readable answer unwieldy even though full evidence remains available structurally.
+
+**Current choice**
+
+- Include every failed rule ID.
+- Include up to three findings and three remediation items per failed rule.
+- Report the number of additional omitted items.
+- Preserve complete findings and remediation arrays in assessment evidence.
+
+**Alternatives considered**
+
+- Return only score summaries.
+- Render every finding in the prose answer.
+- Ask the model to summarize deterministic findings.
+
+**Tradeoff**
+
+The prose answer is concise but not exhaustive. Consumers needing full detail can inspect the deterministic evidence DTO. No second model call is introduced.
+
+---
+
+### Treat scenario self-assessment as explicit assertions
+
+**Context**
+
+A scenario runner that merely prints output does not detect regressions.
+
+**Current choice**
+
+Each scenario has a small assertion over outcome type, plan/evidence shape, or required canonical entities. Assertions avoid snapshotting long prose while still checking the scenario's intended behavior.
+
+S05 initially expected `notifications-api`; inspection of the catalog showed that the exact SMS capability belongs to `sms-api`. The assertion was corrected rather than changing valid catalog matching behavior.
