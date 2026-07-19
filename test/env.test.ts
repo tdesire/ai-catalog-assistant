@@ -14,15 +14,21 @@ describe("parseEnvironment", () => {
       HOST: "0.0.0.0",
       PORT: 3000,
       LOG_LEVEL: "info",
+      OPENAI_MODEL: "gpt-4.1-mini",
+      OPENAI_TIMEOUT_MS: 5000,
     });
   });
 
-  it("coerces a valid port from an environment string", () => {
+  it("coerces valid numeric environment strings", () => {
     expect(
       parseEnvironment({
         PORT: "4100",
-      }).PORT,
-    ).toBe(4100);
+        OPENAI_TIMEOUT_MS: "2500",
+      }),
+    ).toMatchObject({
+      PORT: 4100,
+      OPENAI_TIMEOUT_MS: 2500,
+    });
   });
 
   it("rejects invalid configuration", () => {

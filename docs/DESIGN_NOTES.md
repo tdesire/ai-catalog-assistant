@@ -778,3 +778,161 @@ Stage 3 established typed services on the Fastify instance. Stage 4 should reuse
 **Revisit when**
 
 Move composition to a dedicated module if `buildApp()` becomes dominated by service wiring.
+
+## Stage 5 — Structured planning and entity resolution
+
+### Constrain interpretation to a validated query-plan union
+
+**Context**
+
+Natural-language interpretation is the only nondeterministic step in the intended request flow. Allowing model prose or an open-ended object to drive services would spread ambiguity and validation logic across the application.
+
+**Current choice**
+
+- `QueryPlanSchema` is a Zod discriminated union covering catalog lookup/filtering, dependency traversal, special catalog checks, capability matching, spec assessment, spec ranking, and clarification.
+- The model must return one schema-conforming plan.
+- Model output is parsed again locally before it can reach a resolver or service.
+- Clarification is a first-class plan outcome rather than an exception.
+
+**Alternatives considered**
+
+- Ask the model to generate a final answer.
+- Use tool-calling with one tool per service operation.
+- Use one large object with many optional fields.
+- Parse free-form JSON without runtime validation.
+
+**Tradeoff**
+
+The union requires explicit evolution when a new deterministic capability is added, but that is desirable: supported behavior remains inspectable, testable, and closed by default.
+
+**Revisit when**
+
+If the operation set becomes large enough that one union is difficult to maintain, split it into versioned plan families while retaining a single validated envelope.
+
+---
+
+### Use one structured OpenAI response and validate again locally
+
+**Context**
+
+The planner needs semantic interpretation but must not invent APIs, domains, tags, or spec names.
+
+**Current choice**
+
+- Use the OpenAI Responses API with strict JSON Schema output generated from the Zod plan schema.
+- Send compact catalog- and spec-derived vocabulary with the request.
+- Make exactly one model request per planning attempt.
+- Apply `QueryPlanSchema.parse()` after the response, even though the API request asks for strict structured output.
+- Resolve every returned entity against current repository vocabulary.
+
+**Alternatives considered**
+
+- Trust structured output without local parsing.
+- Let the model query the catalog through multiple tool calls.
+- Include full catalog records and OpenAPI documents in the planner prompt.
+- Maintain model-only entity normalization.
+
+**Tradeoff**
+
+Including vocabulary increases prompt size modestly, but the dataset is small and this makes entity constraints explicit. Local validation and resolution intentionally duplicate some guarantees at separate trust boundaries.
+
+**Revisit when**
+
+If vocabulary becomes large, send compressed indexes or use a deterministic retrieval pass before planning rather than relaxing entity validation.
+
+---
+
+### Treat model availability as optional
+
+**Context**
+
+The assignment should remain usable without an API key and resilient to timeout, network failure, refusal, or invalid structured output.
+
+**Current choice**
+
+- `ResilientPlanner` uses the OpenAI planner when configured.
+- Missing `OPENAI_API_KEY` selects the fallback immediately.
+- Any primary-planner error, including timeout or schema failure, invokes the fallback.
+- `OPENAI_TIMEOUT_MS` defaults to 5000 ms and is enforced with `AbortController`.
+- The planner result records whether it came from `model` or `fallback`.
+
+**Alternatives considered**
+
+- Fail application startup without an API key.
+- Surface model failures directly to the user.
+- Retry the model automatically.
+- Hide the interpretation source.
+
+**Tradeoff**
+
+Fallback behavior is intentionally narrower than model behavior, so some requests become clarification outcomes during outages. This is safer than guessing and avoids latency-amplifying retries in the request path.
+
+**Revisit when**
+
+Add bounded retries only if production telemetry shows transient failures and a retry remains within an explicit end-to-end latency budget.
+
+---
+
+### Keep fallback interpretation structural and vocabulary-driven
+
+**Context**
+
+A large regex or synonym map would duplicate the model, become scenario-specific, and be difficult to maintain honestly.
+
+**Current choice**
+
+The fallback recognizes only:
+
+- `rank all specs`
+- `assess <exact-api-name>`
+- `what depends on <exact-api-name>`
+- exact catalog values appearing verbatim
+
+Everything else becomes clarification or unsupported. It does not infer synonyms or maintain a scenario-ID map.
+
+The phrase “the billing API” is treated as ambiguous because `billing` is a tag shared by multiple APIs and no `billing-api` entity exists.
+
+**Alternatives considered**
+
+- Encode all ten supplied scenarios as regexes.
+- Maintain synonyms such as “live” → `production`.
+- Use fuzzy string matching.
+- Return an empty result for unsupported language.
+
+**Tradeoff**
+
+The fallback has lower recall but high precision. Its behavior is predictable, explainable, and derived from current repository vocabulary.
+
+**Revisit when**
+
+Add a fallback phrase only when it is broadly structural, unambiguous, and demonstrably reusable beyond one scenario.
+
+---
+
+### Separate planning from entity resolution
+
+**Context**
+
+A syntactically valid plan may still contain an unknown or ambiguously named entity.
+
+**Current choice**
+
+- `PlannerContext` contains vocabulary derived from the catalog and discovered specs.
+- `PlanResolver` canonicalizes case-insensitive exact matches.
+- Unknown API names, spec names, and filter values become explicit clarification plans.
+- Capability terms are restricted to exact API names, domains, or tags.
+- Both model and fallback plans pass through the same resolver.
+
+**Alternatives considered**
+
+- Resolve entities inside each planner implementation.
+- Let downstream services interpret unknown values as empty results.
+- Fuzzy-match the nearest entity automatically.
+
+**Tradeoff**
+
+A separate resolver adds one orchestration step but prevents planner-specific semantics and makes unknown-entity behavior consistent.
+
+**Revisit when**
+
+If fuzzy suggestions are introduced, return candidate choices in clarification metadata rather than silently selecting one.
