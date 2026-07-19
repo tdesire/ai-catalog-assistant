@@ -1,5 +1,7 @@
 # Design Notes
 
+> **Historical implementation ledger:** This file is retained for traceability and records decisions as they evolved during Stages 1–8. For the final consolidated rationale, see [`DECISION_LOG.md`](DECISION_LOG.md). Known limitations and growth plans are consolidated in [`FAILURE_ANALYSIS.md`](FAILURE_ANALYSIS.md) and [`SCALING_PLAN.md`](SCALING_PLAN.md).
+
 This file is a working implementation ledger. Entries are provisional until the final decision log is written from the completed implementation and scenario results.
 
 ## Stage 1 — Core application scaffold
@@ -1202,3 +1204,37 @@ A scenario runner that merely prints output does not detect regressions.
 Each scenario has a small assertion over outcome type, plan/evidence shape, or required canonical entities. Assertions avoid snapshotting long prose while still checking the scenario's intended behavior.
 
 S05 initially expected `notifications-api`; inspection of the catalog showed that the exact SMS capability belongs to `sms-api`. The assertion was corrected rather than changing valid catalog matching behavior.
+
+## Stage 8 — Final supplementary deliverables
+
+### Separate final reference documents from the historical ledger
+
+**Context**
+
+`DESIGN_NOTES.md` accumulated chronological implementation reasoning across all stages. That history is useful during review, but it is not the fastest entry point for a new maintainer trying to install, run, evaluate, or extend the completed system.
+
+**Current choice**
+
+- Retain this file as a historical implementation ledger rather than rewriting or deleting earlier reasoning.
+- Replace the starter README with an implementation-facing guide covering setup, environment, commands, architecture, HTTP examples, scenario outcomes, limitations, and primary source documentation.
+- Add `DECISION_LOG.md` as the concise final record of decisions that survived implementation.
+- Add `FAILURE_ANALYSIS.md` for known failure modes, observed defects, residual risks, and mitigations.
+- Add `SCALING_PLAN.md` for a phased path from repository-local files to validated ingestion, persistent indexes, precomputed assessments, and multi-tenant operation.
+
+**Alternatives considered**
+
+- Collapse every document into one very large README.
+- Replace the chronological notes with only the final decision log.
+- Add production infrastructure during the documentation stage.
+
+**Tradeoff**
+
+There is deliberate overlap between the README and specialized documents so each can stand alone for its intended reader. Cross-links and clear document roles reduce the maintenance cost. Retaining the historical ledger means some provisional language remains visible, but it accurately records how the design evolved.
+
+**Final verification outcome**
+
+No production-code correction was justified during Stage 8 review. The implemented architecture, command surface, scenario results, environment contract, and documented limitations are consistent with the uploaded Stage 7 source of truth.
+
+**Revisit when**
+
+Update the final documents whenever runtime behavior, scoring policy, deployment topology, or supported plan variants change. Keep this historical ledger append-only unless correcting a factual error.
