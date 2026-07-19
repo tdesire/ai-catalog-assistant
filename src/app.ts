@@ -22,7 +22,9 @@ import {
   FileSpecRepository,
   type SpecRepository,
 } from "./repositories/spec.repository.js";
+import { assistantRoute } from "./routes/assistant.route.js";
 import { healthRoute } from "./routes/health.route.js";
+import { AssistantService } from "./services/assistant.service.js";
 import { CatalogService } from "./services/catalog.service.js";
 import { SpecAssessmentService } from "./services/spec-assessment.service.js";
 
@@ -36,6 +38,7 @@ export interface ApplicationServices {
   catalog: CatalogService;
   specAssessment: SpecAssessmentService;
   planner: Planner;
+  assistant: AssistantService;
 }
 
 export interface ApplicationDataPaths {
@@ -106,15 +109,25 @@ export async function buildApp(
   const dataPaths = { ...defaultDataPaths, ...options.dataPaths };
   const repositories = options.repositories ?? await createRepositories(dataPaths);
 
-  const services = options.services ?? {
-    catalog: new CatalogService(repositories.catalog),
-    specAssessment: new SpecAssessmentService(repositories.specs, repositories.rubric),
-    planner: createPlanner(repositories, options.plannerClient),
-  };
+  const services = options.services ?? (() => {
+    const catalog = new CatalogService(repositories.catalog);
+    const specAssessment = new SpecAssessmentService(
+      repositories.specs,
+      repositories.rubric,
+    );
+    const planner = createPlanner(repositories, options.plannerClient);
+    return {
+      catalog,
+      specAssessment,
+      planner,
+      assistant: new AssistantService(planner, catalog, specAssessment),
+    };
+  })();
 
   app.decorate("repositories", repositories);
   app.decorate("services", services);
   registerErrorHandler(app);
   app.register(healthRoute);
+  app.register(assistantRoute);
   return app;
 }

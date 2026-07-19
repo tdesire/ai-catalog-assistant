@@ -936,3 +936,184 @@ A separate resolver adds one orchestration step but prevents planner-specific se
 **Revisit when**
 
 If fuzzy suggestions are introduced, return candidate choices in clarification metadata rather than silently selecting one.
+
+## Stage 6 — Assistant orchestration and HTTP API
+
+### Keep planning, execution, and presentation as separate boundaries
+
+**Context**
+
+The planner interprets user language, but it must not execute catalog or OpenAPI operations. Likewise, deterministic domain services should not format user-facing prose.
+
+**Current choice**
+
+- `AssistantService` requests one validated plan and dispatches it to `CatalogService` or `SpecAssessmentService`.
+- `AnswerPresenter` owns deterministic answer strings.
+- `src/domain/result.ts` defines the transport-neutral result and evidence DTOs.
+- The HTTP route performs request validation and delegates one query to the assistant service.
+
+**Alternatives considered**
+
+- Execute tools directly inside the planner.
+- Put switch-based dispatch and prose construction in the route.
+- Return raw repository/domain objects without a stable result contract.
+
+**Tradeoff**
+
+There are more small types and classes, but model interpretation remains isolated from deterministic execution, route code stays thin, and answer formatting can evolve without changing retrieval logic.
+
+**Revisit when**
+
+If additional transports are added, reuse `AssistantService` and introduce transport-specific serializers only where their response contracts differ.
+
+---
+
+### Return typed evidence with every successful execution
+
+**Context**
+
+Natural-language answers alone are difficult to inspect, test, or render in another client. The assignment also requires evidence-backed responses.
+
+**Current choice**
+
+Every answer result includes a discriminated evidence collection. Evidence preserves the deterministic source object for catalog records, dependency impacts, deprecated dependency usages, capability matches, and spec assessments.
+
+Clarification outcomes contain an empty evidence tuple because no domain operation was executed.
+
+**Alternatives considered**
+
+- Return only prose.
+- Return one untyped `data` property.
+- Embed evidence details directly into answer strings.
+
+**Tradeoff**
+
+The response is larger, but clients receive both a human-readable answer and stable machine-readable support for that answer.
+
+**Revisit when**
+
+If payload size becomes material, introduce explicit evidence projections rather than exposing every domain field. The current assignment-sized data is small.
+
+---
+
+### Treat missing and malformed specs as domain outcomes
+
+**Context**
+
+A requested specification can be absent or malformed even when the service itself is healthy. Those cases were already modeled by `SpecAssessmentService`.
+
+**Current choice**
+
+The assistant returns missing and malformed assessments as successful answer results with assessment evidence and a deterministic explanatory message. They are not converted into HTTP 500 errors.
+
+**Alternatives considered**
+
+- Return HTTP 404 for a missing spec.
+- Throw for malformed YAML.
+- Assign unavailable specs a score of zero.
+
+**Tradeoff**
+
+HTTP status no longer distinguishes unavailable assessment inputs, but the response outcome and evidence do so explicitly without conflating input quality with server failure.
+
+**Revisit when**
+
+If the public API develops resource-oriented assessment endpoints, those endpoints may use resource-specific status codes while the conversational endpoint preserves domain outcomes.
+
+---
+
+### Use controlled application errors only for request and invariant failures
+
+**Context**
+
+The route must reject malformed input safely, and execution should fail predictably if a supposedly resolved exact lookup cannot be found.
+
+**Current choice**
+
+- Invalid request bodies throw `ApplicationError` with `INVALID_ASSISTANT_QUERY` and HTTP 400.
+- An impossible post-resolution catalog miss throws `API_NOT_FOUND` and HTTP 404.
+- Unexpected errors continue through the centralized error handler and return the existing safe HTTP 500 response.
+
+**Alternatives considered**
+
+- Let Zod errors escape to the generic handler.
+- Return ad hoc error objects directly from the route.
+- Catch all service errors and convert them to successful assistant responses.
+
+**Tradeoff**
+
+The conversational result union covers expected domain outcomes, while true request failures still use HTTP semantics. This creates two explicit channels rather than one ambiguous error shape.
+
+**Revisit when**
+
+Create additional domain error codes only as real invariant failures appear; avoid a speculative error hierarchy.
+
+---
+
+### Expose planner-path metadata without leaking planner internals
+
+**Context**
+
+Clients and tests need to know whether interpretation used the primary model or deterministic fallback, especially when no API key is configured or the model fails.
+
+**Current choice**
+
+Every assistant result includes:
+
+```json
+{
+  "planner": {
+    "source": "model"
+  }
+}
+```
+
+or `"fallback"`. Timeout details, model errors, prompts, and credentials are not exposed.
+
+**Alternatives considered**
+
+- Hide fallback use completely.
+- Return provider/model/error details in the response.
+- Encode source in answer prose.
+
+**Tradeoff**
+
+The response provides useful observability while intentionally keeping implementation and failure details private.
+
+**Revisit when**
+
+Operational diagnostics should go to structured logs or tracing, not an expanded public planner metadata object.
+
+---
+
+### Keep the HTTP endpoint thin and version-neutral for this stage
+
+**Context**
+
+Stage 6 requires one complete API surface rather than a collection of domain-specific endpoints.
+
+**Current choice**
+
+`POST /api/assistant/query` accepts exactly:
+
+```json
+{
+  "query": "rank all specs"
+}
+```
+
+The query must be non-empty and no longer than 4,000 characters. Unknown body properties are rejected by the strict Zod schema.
+
+**Alternatives considered**
+
+- Add separate catalog, dependency, and assessment routes.
+- Accept arbitrary request objects.
+- Put explicit versioning into the route before a compatibility requirement exists.
+
+**Tradeoff**
+
+One endpoint keeps the take-home focused on the assistant workflow. Future resource APIs can be added independently without changing the orchestration service.
+
+**Revisit when**
+
+Introduce endpoint versioning when a second incompatible public contract is actually required.
