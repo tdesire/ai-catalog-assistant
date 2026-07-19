@@ -34,6 +34,10 @@ import {
   CatalogService,
 } from "./services/catalog.service.js";
 
+import {
+  SpecAssessmentService,
+} from "./services/spec-assessment.service.js";
+
 export interface ApplicationRepositories {
   catalog: CatalogRepository;
   rubric: RubricRepository;
@@ -42,6 +46,7 @@ export interface ApplicationRepositories {
 
 export interface ApplicationServices {
   catalog: CatalogService;
+  specAssessment: SpecAssessmentService;
 }
 
 export interface ApplicationDataPaths {
@@ -145,6 +150,12 @@ export async function buildApp(
       catalog: new CatalogService(
         repositories.catalog,
       ),
+
+      specAssessment:
+        new SpecAssessmentService(
+          repositories.specs,
+          repositories.rubric,
+        ),
     };
 
   app.decorate(

@@ -547,3 +547,234 @@ One additional application decorator establishes a clear composition root while 
 **Revisit when**
 
 A dedicated composition module may become useful as planner and assessment services are added, but a container framework is still unjustified.
+
+## Stage 4 — OpenAPI inspection and rubric evaluation
+
+### Normalize operations before applying rubric rules
+
+**Context**
+
+OpenAPI stores operations beneath path-item objects, while parameters may be declared at either the path or operation level. Evaluators should not repeat traversal and inheritance logic.
+
+**Current choice**
+
+- `OpenApiInspector` emits a deterministic list of normalized HTTP operations.
+- Path-level and operation-level parameters are combined for inspection.
+- Operation locations use the stable `METHOD /path` form.
+- Only supported OpenAPI HTTP method keys are interpreted as operations.
+- Operations are sorted by path and method before evaluation.
+
+**Alternatives considered**
+
+- Let each rubric rule traverse the raw document independently.
+- Convert the entire document into a larger internal OpenAPI model.
+- Add a full OpenAPI parser and validator dependency.
+
+**Tradeoff**
+
+The normalized operation view removes repeated traversal logic without hiding the raw document from rules that need schemas, servers, or components. It is intentionally smaller than a complete OpenAPI object model.
+
+**Revisit when**
+
+Expand the normalized model only when new deterministic rules repeatedly require the same additional derived data.
+
+---
+
+### Resolve only local JSON Pointer references
+
+**Context**
+
+Several supplied specs reuse parameters, responses, and schemas through local `$ref` values. Rules need to inspect the referenced object to avoid false findings.
+
+**Current choice**
+
+- Resolve references beginning with `#/` against the current document.
+- Decode JSON Pointer escape sequences `~0` and `~1`.
+- Leave unresolved and external references untouched.
+- Use cycle-safe recursive inspection when searching for examples.
+
+**Alternatives considered**
+
+- Dereference the complete document eagerly.
+- Support remote HTTP and file references.
+- Treat every `$ref` as automatically compliant without inspecting its target.
+
+**Tradeoff**
+
+Local resolution covers the assignment data without network access, filesystem traversal, or a larger resolver dependency. External references are outside the current deterministic boundary.
+
+**Revisit when**
+
+Add a bounded external-reference resolver if future catalog specs legitimately depend on shared external documents.
+
+---
+
+### Implement one evaluator registry for all twelve rubric rules
+
+**Context**
+
+The rubric is data-driven, but each rule requires deterministic domain logic and concrete remediation.
+
+**Current choice**
+
+- Register one evaluator function for each rubric rule ID.
+- Fail fast if the loaded rubric contains a rule without an implementation.
+- Return rule-level pass/fail state, findings, remediation, severity, and weight.
+- Sort findings and remediation text so repeated assessments are stable.
+- Keep the evaluator functions together because they share inspection helpers but remain independently testable.
+
+**Alternatives considered**
+
+- One class per rule.
+- A generic expression engine driven entirely by JSON.
+- One monolithic assessment function with no rule boundary.
+
+**Tradeoff**
+
+A registry avoids twelve low-value classes and still keeps rule behavior explicit. The logic is intentionally heuristic where the rubric uses subjective terms such as “real-looking” secrets or “relevant” errors.
+
+**Revisit when**
+
+Split evaluators by category if the file becomes difficult to navigate or category ownership diverges.
+
+---
+
+### Use explicit rule interpretations for ambiguous rubric language
+
+**Context**
+
+Several rubric statements require operational definitions before they can be evaluated consistently.
+
+**Current choice**
+
+- `DOC-01`: every operation requires both non-empty `summary` and `description`.
+- `DOC-02`: resolved parameters and component schema properties require descriptions.
+- `DOC-03`: request bodies and body-bearing 2xx responses require an `example` or `examples` value reachable through local references.
+- `SEC-02`: global or operation-level non-empty security satisfies authentication; operation-level `security: []` is treated as an explicit public declaration.
+- `SEC-03`: server URLs must use HTTPS, and conservative key/value patterns identify likely secrets or PII.
+- `DES-01`: literal path segments must be lowercase and hyphenated, with no trailing slash or verb-style action segment. Path-parameter casing is not treated as path-resource casing.
+- `DES-02`: component schema properties default to camelCase.
+- `CMP-01`: all operations require a 4xx/default response; mutating operations additionally require a 5xx/default response.
+- `CMP-02`: body-bearing 2xx responses require concrete content schemas; 204 is treated as intentionally bodyless.
+
+**Tradeoff**
+
+These rules are reproducible and explainable, but no deterministic heuristic fully captures API-design intent. Findings should be treated as review signals rather than formal proof of correctness.
+
+**Revisit when**
+
+Version the interpretation policy if users need organization-specific exceptions, such as approved action endpoints or alternative property casing.
+
+---
+
+### Calculate scores from severity-weighted rule outcomes
+
+**Context**
+
+The rubric defines severity labels but does not provide numeric values. Ranking requires an explicit weighting policy.
+
+**Current choice**
+
+- Map `low` to 1, `medium` to 3, and `high` to 5.
+- Award the rule's full weight when it passes and zero when it fails.
+- Calculate category and overall scores as `earnedWeight / availableWeight * 100`.
+- Round scores to the nearest integer.
+- A rule fails once regardless of how many individual findings it produces.
+
+**Alternatives considered**
+
+- Equal weight for every rule.
+- Deduct weight for every individual finding.
+- Use 1/2/3 severity weights.
+- Produce only letter grades or finding counts.
+
+**Tradeoff**
+
+The 1/3/5 mapping makes high-severity failures materially more important while preventing large APIs from being penalized repeatedly for the same class of issue. The mapping is policy, not a fact supplied by the rubric, so it is centralized and documented.
+
+**Revisit when**
+
+Make weights configuration-driven if rubric authors begin publishing numeric weights or need partial credit.
+
+---
+
+### Separate unavailable-spec outcomes from quality scores
+
+**Context**
+
+A missing or malformed specification cannot be fairly assigned a normal quality score. Treating it as zero would conflate artifact availability with assessed quality.
+
+**Current choice**
+
+`SpecAssessmentService.assess()` returns a discriminated result:
+
+- `assessed` with score, category scores, and all twelve rule evaluations
+- `unavailable/missing` when no spec file exists
+- `unavailable/malformed` when the repository cannot parse or structurally validate the file
+
+Malformed and missing outcomes are explicit and safe; parser internals are not exposed.
+
+**Alternatives considered**
+
+- Throw errors to every caller.
+- Assign unavailable specs a score of zero.
+- Exclude unavailable specs silently.
+
+**Tradeoff**
+
+Callers must handle a small result union, but can explain precisely why assessment was not possible.
+
+**Revisit when**
+
+Introduce additional unavailable reasons only when callers can act differently on them.
+
+---
+
+### Rank deterministically by score and API name
+
+**Context**
+
+Scenario S08 requires ranking all ten specs, and repeated runs must return the same order.
+
+**Current choice**
+
+- Assess available specs concurrently.
+- Sort assessed results by descending score.
+- Break equal-score ties by ascending normalized API name.
+- Place unavailable results after assessed results and sort them by API name.
+
+**Alternatives considered**
+
+- Preserve filesystem discovery order.
+- Break ties by finding count or catalog metadata.
+- Parse and rank sequentially.
+
+**Tradeoff**
+
+Alphabetical tie-breaking is simple and stable but does not claim one equal-scoring spec is substantively better than another.
+
+**Revisit when**
+
+Add a secondary quality dimension only if the product explicitly requires it.
+
+---
+
+### Expose assessment through the existing application service boundary
+
+**Context**
+
+Stage 3 established typed services on the Fastify instance. Stage 4 should reuse that composition approach rather than introduce a new container.
+
+**Current choice**
+
+- Construct `SpecAssessmentService` from the existing spec and rubric repositories.
+- Expose it as `app.services.specAssessment`.
+- Keep HTTP routes out of this stage; later routes can remain thin adapters over the deterministic service.
+
+**Tradeoff**
+
+`ApplicationServices` grows as capabilities are added, but dependency construction remains visible and testable.
+
+**Revisit when**
+
+Move composition to a dedicated module if `buildApp()` becomes dominated by service wiring.
